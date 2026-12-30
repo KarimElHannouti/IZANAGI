@@ -58,7 +58,7 @@ The video, the matched rig in Maya 2025, and its skin, painted with a picture fr
 The rig now covers 96% of the zebra in the video, 94% on its worst frame, and its outline lies about one pixel off. A horse that turns on the spot went from 85% to 96%. These are the two animals that it was tried on. The switch `rotoShapes` turns the small shapes of every frame off, and then you have the plain rig. It is made for animals on four legs and for a camera that stands or turns in place. The side that the camera never saw still needs a look.
 
 ## Get it
-Download `IZANAGI_0.20.1_Full_Pack.zip` (438 MB) under **Releases**, on the right of this page. In it are the tool, the breakdown film and the beginner tutorial.
+Download `IZANAGI_0.20.1_Full_Pack.zip` (325 MB) under **Releases**, on the right of this page. In it are the tool, the breakdown film and the beginner tutorial.
 
 Take the zip, not the green **Code** button: two sample meshes are only in the zip.
 
