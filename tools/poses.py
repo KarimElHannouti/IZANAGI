@@ -643,13 +643,13 @@ def flat(a, R, P, paw, first, last):
 
 def ahead(a, R, at, k=4):
     """An animal that walks goes where its body points. From the side, a body that points a little towards the camera and one that points a little
-    away from it have the same outline: the way it goes tells which one it is. No say when it stands, or steps back or aside."""
+    away from it have the same outline: the way it goes tells which one it is. No say when it stands, or steps back."""
     if len(at) < 2 * k + 3:
         return torch.zeros(())
     v = (at[2 * k:] - at[:-2 * k])[:, [0, 2]] / (2 * k * a.size)
     h = R[k:len(at) - k, a.root, :, 2] + R[k:len(at) - k, a.at.get("chest", a.root), :, 2]
     off = torch.atan2(v[:, 0] * h[:, 2] - v[:, 1] * h[:, 0], (v * h[:, [0, 2]]).sum(1) + 1e-9)
-    goes = (((v.norm(dim=1) - .006) / .012).clamp(0, 1) * torch.exp(-(off / np.radians(45)) ** 4)).detach()  # far beside its way: it steps aside, or its way is not known well enough
+    goes = ((v.norm(dim=1) - .006) / .012).clamp(0, 1).detach() * (off.abs() < np.radians(110)).detach()
     return AHEAD * (goes * soft(off / np.radians(10), 3.)).sum()
 
 
