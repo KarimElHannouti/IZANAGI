@@ -231,6 +231,18 @@ A rig can sit well on the picture while a leg swings out to the side: the camera
 - Advanced Skeleton: tested with version 6.580 in Maya 2027 on real footage of dogs and a bear, and on AI-generated clips of another dog, a cat, a duck, a human, a horse, a snake, a monitor lizard and a raptor. A tarantula walks on its rig as in the AI-generated clip it came from, filmed from above; from low down, ActionMesh V2 loses its legs. An octopus from a synthetic test gave a working rig, and was not tried on real footage, nor was its depth. Insects were only tried outside of Maya. One Advanced Skeleton rig per scene.
 - ActionMesh V2 builds the mesh from the first frame only. Start on a sharp frame with the legs apart; frames before the action can be dropped with "Action starts at".
 
+## Blender
+Steps 1 to 4 run in plain Python 3.10 or later (`numpy`, `scipy`, `opencv-python-headless`, `torch`, `onnxruntime`), without Maya. To bring a solved project folder (`izanagi_animated`, `izanagi_repaired`, `izanagi_new_body` or `izanagi_poses`) into Blender 3.6 to 5.1, use `tools/blender_import.py`.
+
+It imports the mesh, UVs, texture, skeleton, skin weights, animation, solved camera, background plate and optional roto shape keys, converting from Maya's Y-up centimetres to Blender's Z-up metres.
+
+- **As an add-on:** open **Edit > Preferences > Add-ons > Install from Disk...**, pick `tools/blender_import.py`, and enable **IZANAGI Importer**. Then open **File > Import > IZANAGI Project** and choose the project folder (or `rig.json` / `standing.json` inside it).
+- **From a terminal:**
+  ```
+  blender --background --python tools/blender_import.py -- --project FOLDER --out rig.blend
+  ```
+  Add `--ik` for IK, pole and heel control bones with an `fk_ik` switch driver, `--rest-pose` to use `rig.json` instead of `standing.json`, or `--check` to verify the deformed mesh against the solver's check points.
+
 ## Licences
 IZANAGI's own code and guides: PolyForm Noncommercial License 1.0.0, see `LICENSE.md`. The parts of others: `THIRD_PARTY_NOTICES.md`.
 
