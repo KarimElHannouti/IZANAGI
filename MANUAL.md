@@ -241,7 +241,7 @@ It imports the mesh, UVs, texture, skeleton, skin weights, animation, solved cam
   ```
   blender --background --python tools/blender_import.py -- --project FOLDER --out rig.blend
   ```
-  Add `--ik` for IK, pole and heel control bones with an `fk_ik` switch driver, `--rest-pose` to use `rig.json` instead of `standing.json`, or `--check` to verify the deformed mesh against the solver's check points.
+  Add `--ik` for IK, pole and heel control bones with an `fk_ik` switch driver, `--preroll N` to ease in from the neutral pose, `--rest-pose` to use `rig.json` instead of `standing.json`, or `--check` to verify the deformed mesh against the solver's check points.
 
 ## Licences
 IZANAGI's own code and guides: PolyForm Noncommercial License 1.0.0, see `LICENSE.md`. The parts of others: `THIRD_PARTY_NOTICES.md`.

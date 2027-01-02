@@ -373,17 +373,22 @@ def _load_poles(mode, rig_reader, stand_reader, limbs, num_frames):
     return rest_poles, pole_paths
 
 
-def _compute_pole_angle(rest_mat_a, head_a, head_b, pole_rest_b):
-    """Compute Blender IK pole_angle so the rest plane matches pole_rest_b."""
-    y_a = (head_b - head_a).normalized()
-    x_a = rest_mat_a.col[0].to_3d().normalized()
-    z_a = rest_mat_a.col[2].to_3d().normalized()
-    p_vec = pole_rest_b - head_a
-    p_perp = p_vec - y_a * p_vec.dot(y_a)
-    if p_perp.length < 1e-8:
+def _compute_pole_angle(rest_mat_a, head_a, head_b, head_c, pole_rest_b):
+    """Compute Blender IK pole_angle so the rest bending plane matches pole_rest_b."""
+    y_a = head_b - head_a
+    if y_a.length < 1e-8:
         return 0.0
-    p_perp.normalize()
-    return math.atan2(p_perp.dot(z_a), p_perp.dot(x_a))
+    pole_normal = (head_c - head_a).cross(pole_rest_b - head_a)
+    if pole_normal.length < 1e-8:
+        return 0.0
+    projected_pole_axis = pole_normal.cross(y_a)
+    if projected_pole_axis.length < 1e-8:
+        return 0.0
+    x_a = rest_mat_a.col[0].to_3d()
+    angle = x_a.angle(projected_pole_axis)
+    if x_a.cross(projected_pole_axis).dot(y_a) >= 0.0:
+        angle = -angle
+    return angle
 
 
 def _add_influence_driver(constraint, arm_obj, ik_bone_name):
@@ -400,7 +405,7 @@ def _add_influence_driver(constraint, arm_obj, ik_bone_name):
 
 # ------------------------------------------------------------------ roto shapes
 
-def _apply_roto_shapes(project, mesh_obj, scale, start_frame, step):
+def _apply_roto_shapes(project, mesh_obj, arm_obj, scale, start_frame, step, preroll=0):
     json_path = os.path.join(project, "roto_shapes.json")
     bin_path = os.path.join(project, "roto_shapes.bin")
     if not (os.path.isfile(json_path) and os.path.isfile(bin_path)):
@@ -415,6 +420,16 @@ def _apply_roto_shapes(project, mesh_obj, scale, start_frame, step):
     if count != info["vertices"]:
         print("[IZANAGI] Skipping roto_shapes: vertex count mismatch (%d vs %d)" % (count, info["vertices"]))
         return False
+
+    arm_obj["rotoShapes"] = 1.0
+    if hasattr(arm_obj, "id_properties_ui"):
+        arm_obj.id_properties_ui("rotoShapes").update(
+            min=0.0,
+            max=1.0,
+            soft_min=0.0,
+            soft_max=1.0,
+            description="1: match footage with roto shapes, 0: plain rig",
+        )
 
     move = array.array("f")
     with open(bin_path, "rb") as f:
@@ -442,11 +457,32 @@ def _apply_roto_shapes(project, mesh_obj, scale, start_frame, step):
         key.data.foreach_set("co", co)
         key.value = 0.0
 
+        # Drive mute = 1 - rotoShapes using a built-in generator modifier (no scripted expressions).
+        drv_fc = key.driver_add("mute")
+        drv = drv_fc.driver
+        drv.type = "SUM"
+        var = drv.variables.new()
+        var.name = "roto_shapes"
+        var.type = "SINGLE_PROP"
+        target = var.targets[0]
+        target.id_type = "OBJECT"
+        target.id = arm_obj
+        target.data_path = '["rotoShapes"]'
+        for old_mod in list(drv_fc.modifiers):
+            drv_fc.modifiers.remove(old_mod)
+        mod = drv_fc.modifiers.new(type="GENERATOR")
+        mod.mode = "POLYNOMIAL"
+        mod.poly_order = 1
+        mod.coefficients = (1.0, -1.0)
+
         t = start_frame + k * step
         times = []
         vals = []
         if k > 0:
             times.append(t - step)
+            vals.append(0.0)
+        elif preroll > 0:
+            times.append(start_frame - preroll * step)
             vals.append(0.0)
         elif start_frame > 1:
             times.append(t - step)
@@ -550,6 +586,7 @@ def import_project(
     create_ik=False,
     scale=0.01,
     start_frame=1,
+    preroll=0,
     import_camera=True,
     import_plate=True,
     set_timeline=True,
@@ -803,6 +840,9 @@ def import_project(
     scene_fps = scene.render.fps / scene.render.fps_base if scene.render.fps_base else scene.render.fps
     step = 1.0 if set_timeline else _even(scene_fps / source_fps)
     times = [start_frame + t * step for t in range(num_frames)]
+    preroll = max(0, int(preroll))
+    anim_times = ([start_frame - preroll * step] + times) if preroll > 0 else times
+    pad = (lambda vals: [0.0] + vals) if preroll > 0 else (lambda vals: vals)
 
     # Compute pose matrices and animate FK bones
     pb_list = [arm_obj.pose.bones[n] for n in names]
@@ -838,10 +878,10 @@ def import_project(
         data_base = 'pose.bones["%s"]' % names[j]
         if parents[j] < 0 or any(max(abs(v) for v in fk_locs[j][a]) > 1e-5 for a in range(3)):
             for a in range(3):
-                _write_fcurve(fcurves, data_base + ".location", a, times, fk_locs[j][a])
+                _write_fcurve(fcurves, data_base + ".location", a, anim_times, pad(fk_locs[j][a]))
         for a in range(3):
             if any(abs(v) > 1e-6 for v in fk_rots[j][a]):
-                _write_fcurve(fcurves, data_base + ".rotation_euler", a, times, fk_rots[j][a])
+                _write_fcurve(fcurves, data_base + ".rotation_euler", a, anim_times, pad(fk_rots[j][a]))
 
     # Animate & constrain optional IK controls
     ik_bones = {}
@@ -857,6 +897,14 @@ def import_project(
         pb_ik.rotation_mode = "XYZ"
         pb_pole.rotation_mode = "XYZ"
         pb_ik["fk_ik"] = 1.0 if info["type"] != "arm" else 0.0
+        if hasattr(pb_ik, "id_properties_ui"):
+            pb_ik.id_properties_ui("fk_ik").update(
+                min=0.0,
+                max=1.0,
+                soft_min=0.0,
+                soft_max=1.0,
+                description="0: FK, 1: IK",
+            )
 
         ik_rest_inv = info["ik_rest"].inverted()
         ik_locs, ik_rots = [[], [], []], [[], [], []]
@@ -896,12 +944,12 @@ def import_project(
                 pole_locs[ax].append(p_local[ax])
 
         for ax in range(3):
-            _write_fcurve(fcurves, 'pose.bones["%s"].location' % ik_name, ax, times, ik_locs[ax])
-            _write_fcurve(fcurves, 'pose.bones["%s"].rotation_euler' % ik_name, ax, times, ik_rots[ax])
-            _write_fcurve(fcurves, 'pose.bones["%s"].location' % pole_name, ax, times, pole_locs[ax])
+            _write_fcurve(fcurves, 'pose.bones["%s"].location' % ik_name, ax, anim_times, pad(ik_locs[ax]))
+            _write_fcurve(fcurves, 'pose.bones["%s"].rotation_euler' % ik_name, ax, anim_times, pad(ik_rots[ax]))
+            _write_fcurve(fcurves, 'pose.bones["%s"].location' % pole_name, ax, anim_times, pad(pole_locs[ax]))
             if heel_name:
-                _write_fcurve(fcurves, 'pose.bones["%s"].location' % heel_name, ax, times, heel_locs[ax])
-                _write_fcurve(fcurves, 'pose.bones["%s"].rotation_euler' % heel_name, ax, times, heel_rots[ax])
+                _write_fcurve(fcurves, 'pose.bones["%s"].location' % heel_name, ax, anim_times, pad(heel_locs[ax]))
+                _write_fcurve(fcurves, 'pose.bones["%s"].rotation_euler' % heel_name, ax, anim_times, pad(heel_rots[ax]))
 
         ik_target_name = heel_name if heel_name else ik_name
         con_ik = pb_list[b_idx].constraints.new(type="IK")
@@ -912,7 +960,7 @@ def import_project(
         con_ik.pole_target = arm_obj
         con_ik.pole_subtarget = pole_name
         con_ik.pole_angle = _compute_pole_angle(
-            rest_mats[a_idx], heads_b[a_idx], heads_b[b_idx], info["pole_pos_b"]
+            rest_mats[a_idx], heads_b[a_idx], heads_b[b_idx], heads_b[c_idx], info["pole_pos_b"]
         )
         _add_influence_driver(con_ik, arm_obj, ik_name)
 
@@ -937,16 +985,15 @@ def import_project(
 
     # Optional roto shapes
     if import_roto:
-        if _apply_roto_shapes(project, mesh_obj, scale, start_frame, step):
-            arm_obj["rotoShapes"] = 1.0
+        _apply_roto_shapes(project, mesh_obj, arm_obj, scale, start_frame, step, preroll=preroll)
 
     # Timeline
     if set_timeline:
         fps_int = max(1, round(source_fps))
         scene.render.fps = fps_int
         scene.render.fps_base = fps_int / source_fps
-        scene.frame_start = start_frame
-        scene.frame_end = start_frame + num_frames - 1
+        scene.frame_start = int(round(start_frame - preroll * step))
+        scene.frame_end = int(round(start_frame + (num_frames - 1) * step))
 
     # Camera & plate
     cam_obj = None
@@ -1036,6 +1083,11 @@ class IMPORT_SCENE_OT_izanagi(bpy.types.Operator, ImportHelper):
         description="Set scene frame range, FPS, and resolution from the project",
         default=True,
     )
+    import_roto: BoolProperty(
+        name="Import Roto Shapes",
+        description="Import roto_shapes.json as animated shape keys if present",
+        default=True,
+    )
     scale: FloatProperty(
         name="Scale",
         description="Scale factor from Maya centimetres to Blender metres",
@@ -1047,6 +1099,13 @@ class IMPORT_SCENE_OT_izanagi(bpy.types.Operator, ImportHelper):
         name="Start Frame",
         description="First frame number in Blender",
         default=1,
+    )
+    preroll: IntProperty(
+        name="Pre-roll Frames",
+        description="Frames before start frame easing from neutral rest pose into shot start",
+        default=0,
+        min=0,
+        max=200,
     )
 
     def execute(self, context):
@@ -1060,9 +1119,11 @@ class IMPORT_SCENE_OT_izanagi(bpy.types.Operator, ImportHelper):
                 create_ik=self.create_ik,
                 scale=self.scale,
                 start_frame=self.start_frame,
+                preroll=self.preroll,
                 import_camera=self.import_camera,
                 import_plate=self.import_plate,
                 set_timeline=self.set_timeline,
+                import_roto=self.import_roto,
             )
         except Exception as exc:
             self.report({"ERROR"}, str(exc))
@@ -1097,6 +1158,7 @@ def main():
     parser.add_argument("--ik", action="store_true", help="Create IK/pole/heel controls with FK/IK drivers")
     parser.add_argument("--scale", type=float, default=0.01, help="Scale from Maya cm to Blender m (default: 0.01)")
     parser.add_argument("--start", type=int, default=1, help="Start frame (default: 1)")
+    parser.add_argument("--preroll", type=int, default=0, help="Pre-roll frames from neutral pose (default: 0)")
     parser.add_argument("--no-camera", action="store_true", help="Do not import camera.json")
     parser.add_argument("--no-plate", action="store_true", help="Do not attach plate image sequence")
     parser.add_argument("--no-timeline", action="store_true", help="Do not change scene timeline/FPS")
@@ -1111,6 +1173,7 @@ def main():
         create_ik=args.ik,
         scale=args.scale,
         start_frame=args.start,
+        preroll=args.preroll,
         import_camera=not args.no_camera,
         import_plate=not args.no_plate,
         set_timeline=not args.no_timeline,
